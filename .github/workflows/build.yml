@@ -11,9 +11,11 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.3
+          gradle-version: '8.10'
       - run: unzip -o Prismacraft-Fabric-*.zip
       - run: sed -i 's/FabricItemGroup.builder(new Identifier(MOD_ID, "general"))/FabricItemGroup.builder()/' src/main/java/fr/prismacraft/PrismaCraft.java
+        working-directory: prismacraft
+      - run: sed -i 's/1.3-SNAPSHOT/1.7-SNAPSHOT/' build.gradle
         working-directory: prismacraft
       - run: gradle build --no-daemon
         working-directory: prismacraft

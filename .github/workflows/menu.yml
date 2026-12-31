@@ -1,0 +1,177 @@
+name: Compiler Menu Solo
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10'
+      - name: Ecrire le code
+        run: |
+          mkdir -p src/main/java/fr/mur src/main/resources
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { maven { url = 'https://maven.fabricmc.net/' }; gradlePluginPortal() } }
+          rootProject.name = 'menu-solo'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.7-SNAPSHOT' }
+          version = '1.0.0'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.20.1'
+              mappings 'net.fabricmc:yarn:1.20.1+build.10:v2'
+              modImplementation 'net.fabricmc:fabric-loader:0.15.11'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.92.2+1.20.1'
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 17 }
+          EOF
+          cat > src/main/resources/fabric.mod.json <<'EOF'
+          {"schemaVersion":1,"id":"menusolo","version":"1.0.0","name":"Menu Solo","environment":"client",
+           "entrypoints":{"client":["fr.mur.Menu"]},"depends":{"minecraft":"1.20.1","fabric-api":"*"}}
+          EOF
+          cat > src/main/java/fr/mur/Menu.java <<'EOF'
+          package fr.mur;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+          import net.minecraft.block.BlockState;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.widget.ButtonWidget;
+          import net.minecraft.client.gui.widget.SliderWidget;
+          import net.minecraft.client.option.KeyBinding;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.entity.Entity;
+          import net.minecraft.entity.LivingEntity;
+          import net.minecraft.entity.effect.StatusEffectInstance;
+          import net.minecraft.entity.effect.StatusEffects;
+          import net.minecraft.entity.mob.Monster;
+          import net.minecraft.entity.player.PlayerEntity;
+          import net.minecraft.registry.Registries;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.network.ServerPlayerEntity;
+          import net.minecraft.server.world.ServerWorld;
+          import net.minecraft.text.Text;
+          import net.minecraft.util.math.BlockPos;
+          import net.minecraft.util.math.Vec3d;
+          import org.lwjgl.glfw.GLFW;
+
+          public class Menu implements ClientModInitializer {
+              static final String[] NOMS = {"Xray", "Nuke", "ESP", "AutoClick", "Reach"};
+              static final boolean[] ON = new boolean[5];
+              static volatile int radius = 5, range = 6;
+              static volatile boolean frappe = false;
+              static int t = 0;
+
+              @Override public void onInitializeClient() {
+                  KeyBinding ouvrir = KeyBindingHelper.registerKeyBinding(new KeyBinding("Ouvrir le menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "Menu Solo"));
+                  final boolean[] avant = {false};
+                  ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+                      while (ouvrir.wasPressed()) if (mc.isInSingleplayer()) mc.setScreen(new Gui());
+                      boolean clic = mc.currentScreen == null && mc.options.attackKey.isPressed();
+                      if (clic && !avant[0]) frappe = true;
+                      avant[0] = clic;
+                  });
+                  ServerTickEvents.END_SERVER_TICK.register(Menu::tick);
+              }
+
+              static void cmd(MinecraftServer s, ServerWorld w, String c) {
+                  s.getCommandManager().executeWithPrefix(s.getCommandSource().withWorld(w).withSilent(), c);
+              }
+
+              static void tick(MinecraftServer s) {
+                  if (s.isDedicated() || s.isRemote() || s.getPlayerManager().getPlayerList().isEmpty()) return;
+                  ServerPlayerEntity p = s.getPlayerManager().getPlayerList().get(0);
+                  ServerWorld w = p.getServerWorld();
+                  BlockPos ici = p.getBlockPos();
+                  t++;
+                  if (t % 40 == 0) {
+                      cmd(s, w, "kill @e[type=minecraft:block_display,tag=ms_xray]");
+                      if (ON[0]) {
+                          int n = 0;
+                          for (BlockPos b : BlockPos.iterate(ici.add(-12, -12, -12), ici.add(12, 12, 12))) {
+                              String id = Registries.BLOCK.getId(w.getBlockState(b).getBlock()).toString();
+                              if ((id.endsWith("_ore") || id.endsWith("ancient_debris")) && n++ < 200)
+                                  cmd(s, w, "summon minecraft:block_display " + b.getX() + " " + b.getY() + " " + b.getZ()
+                                          + " {Tags:[\"ms_xray\"],Glowing:1b,block_state:{Name:\"" + id + "\"}}");
+                          }
+                      }
+                  }
+                  if (ON[1] && t % 10 == 0) {
+                      int r = radius;
+                      for (BlockPos b : BlockPos.iterate(ici.add(-r, 0, -r), ici.add(r, r, r))) {
+                          BlockState e = w.getBlockState(b);
+                          if (!e.isAir() && e.getFluidState().isEmpty() && e.getHardness(w, b) >= 0 && !e.hasBlockEntity())
+                              w.breakBlock(b, true, p);
+                      }
+                  }
+                  if (ON[2] && t % 10 == 0)
+                      for (Entity e : w.getOtherEntities(p, p.getBoundingBox().expand(48), x -> x instanceof LivingEntity && !(x instanceof PlayerEntity)))
+                          ((LivingEntity) e).addStatusEffect(new StatusEffectInstance(StatusEffects.GLOWING, 15, 0, false, false));
+                  if (ON[3] && t % 12 == 0)
+                      for (Entity e : w.getOtherEntities(p, p.getBoundingBox().expand(3), x -> x instanceof Monster && x.isAlive())) {
+                          p.attack(e);
+                          break;
+                      }
+                  if (frappe) {
+                      frappe = false;
+                      if (!ON[4]) return;
+                      Vec3d a = p.getEyePos(), b = a.add(p.getRotationVec(1).multiply(range));
+                      for (Entity e : w.getOtherEntities(p, p.getBoundingBox().expand(range),
+                              x -> x instanceof LivingEntity && !(x instanceof PlayerEntity) && x.getBoundingBox().raycast(a, b).isPresent())) {
+                          if (p.distanceTo(e) > 3) p.attack(e);
+                          break;
+                      }
+                  }
+              }
+
+              static class Gui extends Screen {
+                  Gui() { super(Text.literal("Menu")); }
+
+                  @Override protected void init() {
+                      int g = width / 2 - 130, d = width / 2 + 10;
+                      bouton(0, g, 60); bouton(1, g, 84); bouton(2, g, 132);
+                      bouton(3, d, 60); bouton(4, d, 84);
+                      curseur(g, 108, "Radius", 1, 8, radius, v -> radius = v);
+                      curseur(d, 108, "Range", 3, 12, range, v -> range = v);
+                  }
+
+                  void bouton(int i, int x, int y) {
+                      addDrawableChild(ButtonWidget.builder(nom(i), b -> { ON[i] = !ON[i]; b.setMessage(nom(i)); }).dimensions(x, y, 120, 20).build());
+                  }
+
+                  static Text nom(int i) { return Text.literal(NOMS[i] + (ON[i] ? "  §aON" : "  §7OFF")); }
+
+                  void curseur(int x, int y, String n, int min, int max, int val, java.util.function.IntConsumer set) {
+                      addDrawableChild(new SliderWidget(x, y, 120, 20, Text.literal(n + " " + val), (val - min) / (double) (max - min)) {
+                          int v() { return min + (int) Math.round(value * (max - min)); }
+                          @Override protected void updateMessage() { setMessage(Text.literal(n + " " + v())); }
+                          @Override protected void applyValue() { set.accept(v()); }
+                      });
+                  }
+
+                  @Override public void render(DrawContext c, int mx, int my, float delta) {
+                      int g = width / 2 - 135, d = width / 2 + 5;
+                      c.fill(g, 35, g + 130, 158, 0xC0101830);
+                      c.fill(d, 35, d + 130, 134, 0xC0101830);
+                      c.drawCenteredTextWithShadow(textRenderer, "World", g + 65, 45, 0xFF4060);
+                      c.drawCenteredTextWithShadow(textRenderer, "Combat", d + 65, 45, 0xFF4060);
+                      super.render(c, mx, my, delta);
+                  }
+
+                  @Override public boolean shouldPause() { return false; }
+              }
+          }
+          EOF
+      - run: gradle build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: menu-solo
+          path: build/libs/*.jar
+
